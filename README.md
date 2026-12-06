@@ -107,16 +107,17 @@ the same workflow attempt.
 The frontend `package.json`, backend root Maven `pom.xml`, and AI `VERSION` file
 provide the initial stable SemVer seed. After that, CI calculates each
 production version from Conventional Commit messages since the latest `vX.Y.Z`
-Git tag. Use `feat` for a minor release, `fix`, `perf`, `refactor`, or dependency
-updates for a patch release, and `!` or a `BREAKING CHANGE:` footer for a major
-release. `docs`, `ci`, `test`, `style`, and ordinary `chore` commits do not
-create a production release. Unrecognized commit subjects use a patch release
-so a code change cannot silently keep the previous image version. No package,
+Git tag. Use `feat` for a minor release, `fix`, `perf`, `refactor`,
+`chore(deps)`, `chore(model)`, or `chore(runtime)` for a patch release, and `!`
+or a `BREAKING CHANGE:` footer for a major release. `docs`, `ci`, `test`,
+`style`, and ordinary `chore` commits do not create a production release.
+Unrecognized commit subjects use a patch release so a code change cannot
+silently keep the previous image version. No package,
 POM, or `VERSION` edit is needed for routine releases.
 
-On the first successful main run, CI creates a `v<seed>` tag at the previous
-main commit to mark the version already deployed. After a later image is
-published, CI creates `vX.Y.Z` at the release commit. The backend and frontend
+When CI first creates production version tags, it creates `v<seed>` at the
+previous main commit to mark the version already deployed. After a later image
+is published, CI creates `vX.Y.Z` at the release commit. The backend and frontend
 create this tag only after their GitOps update succeeds. These tags are
 immutable. If a main change has no release commit, CI runs the full checks but
 does not publish an image or update GitOps.

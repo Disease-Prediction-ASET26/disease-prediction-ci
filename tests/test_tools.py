@@ -354,6 +354,10 @@ class ImageVersionTests(unittest.TestCase):
         self.assertEqual(
             image_version.bump_level(["chore(deps): update runtime library"]), "patch"
         )
+        self.assertEqual(
+            image_version.bump_level(["chore(model): approve classifier update"]),
+            "patch",
+        )
         self.assertIsNone(
             image_version.bump_level(
                 ["docs: clarify deployment steps", "ci: lint workflow"]
@@ -459,6 +463,13 @@ class ChangeScopeTests(unittest.TestCase):
                 "owasp": ["pom.xml"],
                 "containerize": ["Dockerfile*", "src/**"],
             },
+            "exclude": {
+                "containerize": [
+                    "src/*.test.*",
+                    "src/**/*.test.*",
+                    "src/test/**",
+                ]
+            },
         }
 
     def test_selects_affected_checks_and_runs_all_for_shared_workflows(self):
@@ -469,6 +480,10 @@ class ChangeScopeTests(unittest.TestCase):
         self.assertEqual(
             change_scope.selected(self.config, ["src/main/App.java"], False),
             {"lint": True, "unit_test": True, "owasp": False, "containerize": True},
+        )
+        self.assertEqual(
+            change_scope.selected(self.config, ["src/App.test.tsx"], False),
+            {"lint": True, "unit_test": True, "owasp": False, "containerize": False},
         )
         self.assertTrue(
             all(

@@ -53,6 +53,18 @@ def selected(config, files, force_all):
             isinstance(pattern, str) for pattern in patterns
         ):
             raise ValueError(f"Path rules for {name} must be a list")
+    excluded = config.get("exclude", {})
+    if not isinstance(excluded, dict):
+        raise TypeError("Config exclude rules must be an object")
+    for name, patterns in excluded.items():
+        if (
+            name not in checks
+            or not isinstance(patterns, list)
+            or not all(isinstance(pattern, str) for pattern in patterns)
+        ):
+            raise ValueError(
+                f"Exclude rules for {name} must be a list of path patterns"
+            )
 
     if force_all or files is None:
         return {name: True for name in checks}
@@ -64,7 +76,13 @@ def selected(config, files, force_all):
 
     return {
         name: any(
-            fnmatch.fnmatchcase(path, pattern) for path in files for pattern in patterns
+            fnmatch.fnmatchcase(path, pattern)
+            for path in files
+            for pattern in patterns
+            if not any(
+                fnmatch.fnmatchcase(path, excluded_pattern)
+                for excluded_pattern in excluded.get(name, [])
+            )
         )
         for name, patterns in checks.items()
     }
