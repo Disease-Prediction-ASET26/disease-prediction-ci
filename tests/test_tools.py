@@ -203,7 +203,7 @@ class PublicationTests(unittest.TestCase):
             ),
             "sha256:" + "a" * 64,
         )
-        with self.assertRaisesRegex(ValueError, "bump the service version"):
+        with self.assertRaisesRegex(ValueError, "immutable"):
             registry.check_tag_digest(
                 "1.2.3", "sha256:" + "a" * 64, "sha256:" + "b" * 64
             )
