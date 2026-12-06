@@ -307,7 +307,7 @@ def remote_digest_if_present(reference):
 def check_tag_digest(tag, candidate_digest, existing_digest):
     if existing_digest is not None and existing_digest != candidate_digest:
         raise ValueError(
-            f"Version tag {tag} already points to a different image; bump the service version"
+            f"Release tag {tag} is immutable and already points to different image content"
         )
     return existing_digest
 

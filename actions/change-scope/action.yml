@@ -1,0 +1,39 @@
+name: Detect affected CI stages
+description: Select application checks from changed paths, running every check on main.
+inputs:
+  config:
+    description: JSON path rules, with an all list and check-name arrays.
+    required: true
+  event-file:
+    description: Path to the current GitHub event payload.
+    required: true
+  event-name:
+    description: Current GitHub event name.
+    required: true
+  ref:
+    description: Current Git ref.
+    required: true
+outputs:
+  lint:
+    value: ${{ steps.detect.outputs.lint }}
+  build:
+    value: ${{ steps.detect.outputs.build }}
+  unit_test:
+    value: ${{ steps.detect.outputs.unit_test }}
+  integration_test:
+    value: ${{ steps.detect.outputs.integration_test }}
+  owasp:
+    value: ${{ steps.detect.outputs.owasp }}
+  containerize:
+    value: ${{ steps.detect.outputs.containerize }}
+runs:
+  using: composite
+  steps:
+    - id: detect
+      shell: bash
+      env:
+        CHANGE_CONFIG: ${{ inputs.config }}
+        EVENT_FILE: ${{ inputs.event-file }}
+        EVENT_NAME: ${{ inputs.event-name }}
+        GITHUB_REF: ${{ inputs.ref }}
+      run: python3 "$GITHUB_ACTION_PATH/detect.py" >> "$GITHUB_OUTPUT"

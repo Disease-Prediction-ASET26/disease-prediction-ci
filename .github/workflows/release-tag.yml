@@ -1,0 +1,44 @@
+name: Create production version tags
+on:
+  workflow_call:
+    inputs:
+      release-tag:
+        required: false
+        type: string
+        default: ''
+      baseline-tag:
+        required: false
+        type: string
+        default: ''
+      baseline-sha:
+        required: false
+        type: string
+        default: ''
+permissions:
+  contents: write
+jobs:
+  tag:
+    if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+      && github.event.action != 'closed' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check out the shared tag creator
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ fromJSON(toJSON(job)).workflow_repository }}
+          ref: ${{ fromJSON(toJSON(job)).workflow_sha }}
+          path: shared-ci
+          persist-credentials: false
+      - name: Create immutable release refs
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release-tag }}
+          BASELINE_TAG: ${{ inputs.baseline-tag }}
+          BASELINE_SHA: ${{ inputs.baseline-sha }}
+        run: |
+          python3 shared-ci/actions/release-tag/tag.py \
+            "$RELEASE_TAG" "$BASELINE_TAG" "$BASELINE_SHA"
