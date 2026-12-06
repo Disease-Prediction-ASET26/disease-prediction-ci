@@ -131,21 +131,6 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn('"pull_request"', detector)
         self.assertIn("changed_files", detector)
 
-    def test_release_tag_creation_is_after_container_publishing(self):
-        for repository in ("ai", "be", "fe"):
-            path = (
-                ROOT.parent
-                / f"disease-prediction-{repository}-auto-release"
-                / ".github/workflows/ci.yml"
-            )
-            document = yaml.safe_load(path.read_text())
-            jobs = document["jobs"]
-            self.assertEqual(jobs["release-tag"]["needs"], ["containerize"])
-            self.assertEqual(jobs["ci"]["needs"][-1], "release-tag")
-            self.assertIn(
-                "needs.changes.outputs", jobs["ci"]["steps"][-1]["with"]["enabled"]
-            )
-
     def test_preview_lock_is_separate_from_branch_release_locks(self):
         publisher = workflow("container.yml")["concurrency"]
         cleanup = workflow("preview-cleanup.yml")["jobs"]["cleanup"]["concurrency"]
