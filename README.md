@@ -37,6 +37,12 @@ The `ci` check fails if a required stage fails. Reports are uploaded as workflow
 artifacts for three days. Workflows run after pushes to `develop` and `main`.
 Fork pull request workflows are disabled.
 
+On `develop`, workflow validation and secret scanning always run. The service
+workflow selects lint, build, tests, dependency scans, and container builds from
+the changed paths. Changes to a workflow file select every stage. Pushes to
+`main` and pull requests targeting `main` select every configured stage. A
+manual run also selects every configured stage.
+
 ## Dependency scanning
 
 The AI and backend pipelines use OWASP Dependency-Check. The AI pipeline also
@@ -98,13 +104,22 @@ available fix; unfixed findings remain visible in the reports for review.
 If a platform build fails, rerun all jobs so both platform images come from
 the same workflow attempt.
 
-The backend and frontend pipelines pass their Oracle Deployment names and
-version source files to the shared workflow. Each service owns an independent
-stable SemVer version: the frontend reads `package.json`, the backend reads the
-root Maven `pom.xml` (with `-SNAPSHOT` removed), and the AI model-runtime uses
-its `VERSION` file. Use strict `X.Y.Z` versions without a `v` prefix or build
-metadata. Bump a service version before publishing changed production content.
-CI refuses to move an existing stable version tag to a different image digest.
+The frontend `package.json`, backend root Maven `pom.xml`, and AI `VERSION` file
+provide the initial stable SemVer seed. After that, CI calculates each
+production version from Conventional Commit messages since the latest `vX.Y.Z`
+Git tag. Use `feat` for a minor release, `fix`, `perf`, `refactor`, or dependency
+updates for a patch release, and `!` or a `BREAKING CHANGE:` footer for a major
+release. `docs`, `ci`, `test`, `style`, and ordinary `chore` commits do not
+create a production release. Unrecognized commit subjects use a patch release
+so a code change cannot silently keep the previous image version. No package,
+POM, or `VERSION` edit is needed for routine releases.
+
+On the first successful main run, CI creates a `v<seed>` tag at the previous
+main commit to mark the version already deployed. After a later image is
+published, CI creates `vX.Y.Z` at the release commit. The backend and frontend
+create this tag only after their GitOps update succeeds. These tags are
+immutable. If a main change has no release commit, CI runs the full checks but
+does not publish an image or update GitOps.
 
 The shared workflow publishes `X.Y.Z` on `main`,
 `X.Y.Z-dev.<short-sha>.<run>.<attempt>` on `develop`, and

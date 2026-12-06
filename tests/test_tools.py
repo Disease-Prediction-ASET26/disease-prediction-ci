@@ -25,6 +25,8 @@ def load(name, path):
 scanner = load("scanner", "actions/scanner/scanner.py")
 registry = load("registry", "actions/registry/registry.py")
 image_version = load("image_version", "actions/registry/version.py")
+change_scope = load("change_scope", "actions/change-scope/detect.py")
+release_tag = load("release_tag", "actions/release-tag/tag.py")
 summary = load("summary", "actions/ci-summary/summary.py")
 SHA = "a" * 40
 OTHER_SHA = "b" * 40
@@ -337,6 +339,217 @@ class ImageVersionTests(unittest.TestCase):
                 sha=SHA,
                 run_id="42",
                 run_attempt="1",
+            )
+
+    def test_conventional_commit_levels_increment_semver(self):
+        self.assertEqual(
+            image_version.bump_level(
+                ["fix(api): handle missing patient data", "feat(reports): add export"]
+            ),
+            "minor",
+        )
+        self.assertEqual(
+            image_version.bump_level(["feat(api)!: remove legacy route"]), "major"
+        )
+        self.assertEqual(
+            image_version.bump_level(["chore(deps): update runtime library"]), "patch"
+        )
+        self.assertIsNone(
+            image_version.bump_level(
+                ["docs: clarify deployment steps", "ci: lint workflow"]
+            )
+        )
+        self.assertEqual(image_version.increment_version("1.2.3", "major"), "2.0.0")
+        self.assertEqual(image_version.increment_version("1.2.3", "minor"), "1.3.0")
+        self.assertEqual(image_version.increment_version("1.2.3", "patch"), "1.2.4")
+
+    def test_main_release_uses_seed_then_tags_and_increments_from_latest_tag(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+
+            def git(*args):
+                return subprocess.run(
+                    ["git", *args],
+                    cwd=root,
+                    check=True,
+                    text=True,
+                    stdout=subprocess.PIPE,
+                ).stdout.strip()
+
+            git("init", "-b", "main")
+            git("config", "user.name", "CI test")
+            git("config", "user.email", "ci-test@example.invalid")
+            version_file = root / "VERSION"
+            version_file.write_text("1.2.3\n")
+            (root / "README.md").write_text("seed\n")
+            git("add", ".")
+            git("commit", "-m", "chore: seed version")
+            baseline = git("rev-parse", "HEAD")
+
+            (root / "service.py").write_text("ready = True\n")
+            git("add", "service.py")
+            git("commit", "-m", "feat(api): add a feature")
+            head = git("rev-parse", "HEAD")
+            previous_cwd = os.getcwd()
+            os.chdir(root)
+            try:
+                first = image_version.resolve(
+                    str(version_file),
+                    {"before": baseline, "after": head},
+                    ref="refs/heads/main",
+                    sha=head,
+                    run_id="42",
+                    run_attempt="1",
+                )
+                self.assertEqual(first["version"], "1.3.0")
+                self.assertEqual(first["release-tag"], "v1.3.0")
+                self.assertEqual(first["baseline-tag"], "v1.2.3")
+                self.assertEqual(first["baseline-sha"], baseline)
+                self.assertEqual(first["should-publish"], "true")
+
+                git("tag", "v1.2.3", baseline)
+                git("tag", "v1.3.0", head)
+                released = image_version.resolve(
+                    str(version_file),
+                    {"before": baseline, "after": head},
+                    ref="refs/heads/main",
+                    sha=head,
+                    run_id="43",
+                    run_attempt="1",
+                )
+                self.assertEqual(released["version"], "1.3.0")
+                self.assertEqual(released["is-release-commit"], "true")
+                self.assertEqual(released["should-publish"], "false")
+
+                (root / "service.py").write_text("ready = False\n")
+                git("add", "service.py")
+                git("commit", "-m", "fix(api): handle the edge case")
+                next_head = git("rev-parse", "HEAD")
+                next_release = image_version.resolve(
+                    str(version_file),
+                    {"before": head, "after": next_head},
+                    ref="refs/heads/main",
+                    sha=next_head,
+                    run_id="44",
+                    run_attempt="1",
+                )
+                self.assertEqual(next_release["version"], "1.3.1")
+                self.assertEqual(next_release["release-tag"], "v1.3.1")
+                develop = image_version.resolve(
+                    str(version_file),
+                    {},
+                    ref="refs/heads/develop",
+                    sha=next_head,
+                    run_id="45",
+                    run_attempt="1",
+                )
+                self.assertEqual(develop["version"], "1.3.0")
+                self.assertEqual(develop["tag"], f"1.3.0-dev.{next_head[:7]}.45.1")
+            finally:
+                os.chdir(previous_cwd)
+
+
+class ChangeScopeTests(unittest.TestCase):
+    def setUp(self):
+        self.config = {
+            "all": [".github/workflows/**"],
+            "checks": {
+                "lint": ["src/**"],
+                "unit_test": ["src/**", "tests/**"],
+                "owasp": ["pom.xml"],
+                "containerize": ["Dockerfile*", "src/**"],
+            },
+        }
+
+    def test_selects_affected_checks_and_runs_all_for_shared_workflows(self):
+        self.assertEqual(
+            change_scope.selected(self.config, ["README.md"], False),
+            {"lint": False, "unit_test": False, "owasp": False, "containerize": False},
+        )
+        self.assertEqual(
+            change_scope.selected(self.config, ["src/main/App.java"], False),
+            {"lint": True, "unit_test": True, "owasp": False, "containerize": True},
+        )
+        self.assertTrue(
+            all(
+                change_scope.selected(
+                    self.config, [".github/workflows/ci.yml"], False
+                ).values()
+            )
+        )
+        self.assertTrue(all(change_scope.selected(self.config, [], True).values()))
+
+    def test_main_branch_and_main_pull_requests_force_all_checks(self):
+        self.assertTrue(change_scope.force_all({}, "push", "refs/heads/main"))
+        self.assertTrue(
+            change_scope.force_all(
+                {"pull_request": {"base": {"ref": "main"}}},
+                "pull_request",
+                "refs/pull/12/merge",
+            )
+        )
+        self.assertFalse(change_scope.force_all({}, "push", "refs/heads/develop"))
+
+    def test_changed_files_include_both_sides_of_a_rename(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+
+            def git(*args):
+                return subprocess.run(
+                    ["git", *args],
+                    cwd=root,
+                    check=True,
+                    text=True,
+                    stdout=subprocess.PIPE,
+                ).stdout.strip()
+
+            git("init", "-b", "develop")
+            git("config", "user.name", "CI test")
+            git("config", "user.email", "ci-test@example.invalid")
+            source = root / "src" / "App.java"
+            source.parent.mkdir()
+            source.write_text("class App {}\n")
+            git("add", ".")
+            git("commit", "-m", "feat: add app")
+            base = git("rev-parse", "HEAD")
+            git("mv", "src/App.java", "README.md")
+            git("commit", "-m", "chore: move app note")
+            head = git("rev-parse", "HEAD")
+            previous_cwd = os.getcwd()
+            os.chdir(root)
+            try:
+                files = change_scope.changed_files(
+                    {"before": base, "after": head}, "push"
+                )
+            finally:
+                os.chdir(previous_cwd)
+            self.assertEqual(set(files), {"src/App.java", "README.md"})
+
+
+class ReleaseTagTests(unittest.TestCase):
+    class FakeGitHub:
+        def __init__(self):
+            self.created = []
+
+        def ensure_tag(self, tag, sha):
+            self.created.append((tag, sha))
+
+    def test_tags_baseline_before_release_and_rejects_invalid_values(self):
+        api = self.FakeGitHub()
+        with patch.dict(os.environ, {"GITHUB_SHA": SHA}):
+            release_tag.create_tags(
+                api,
+                release_tag="v1.2.4",
+                baseline_tag="v1.2.3",
+                baseline_sha=OTHER_SHA,
+            )
+        self.assertEqual(api.created, [("v1.2.3", OTHER_SHA), ("v1.2.4", SHA)])
+        with self.assertRaisesRegex(ValueError, "vX.Y.Z"):
+            release_tag.create_tags(
+                api,
+                release_tag="1.2.4",
+                baseline_tag="",
+                baseline_sha="",
             )
 
 

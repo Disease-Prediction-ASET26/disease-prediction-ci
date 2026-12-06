@@ -1,8 +1,9 @@
-"""Resolve stable application versions into immutable, OCI-compatible tags."""
+"""Resolve immutable image tags and automatic production SemVer releases."""
 
 import argparse
 import json
 import re
+import subprocess
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -12,8 +13,13 @@ SEMVER = re.compile(
     rf"^{CORE}(?:-{PRERELEASE_IDENTIFIER}(?:\.{PRERELEASE_IDENTIFIER})*)?$"
 )
 STABLE_VERSION = re.compile(rf"^{CORE}$")
+STABLE_TAG = re.compile(rf"^v({CORE})$")
 SHA = re.compile(r"^[0-9a-f]{40}$")
 NUMBER = re.compile(r"^(?:0|[1-9][0-9]*)$")
+COMMIT = re.compile(
+    r"^(?P<type>[a-zA-Z]+)(?:\((?P<scope>[^)]+)\))?(?P<breaking>!)?:\s+.+$"
+)
+NON_RELEASE_TYPES = {"build", "chore", "ci", "docs", "style", "test"}
 
 
 def validate_version(value, *, stable=False):
@@ -38,6 +44,106 @@ def read_version(path):
     else:
         value = source.read_text(encoding="utf-8").strip()
     return validate_version(value, stable=True)
+
+
+def _git(*arguments):
+    try:
+        return subprocess.run(
+            ["git", *arguments],
+            check=True,
+            text=True,
+            capture_output=True,
+        ).stdout.strip()
+    except (OSError, subprocess.CalledProcessError) as error:
+        raise ValueError("Could not read release history from Git") from error
+
+
+def _version_tuple(version):
+    return tuple(int(part) for part in version.split("."))
+
+
+def release_tags():
+    """Return stable vX.Y.Z tags, ordered from oldest to newest SemVer."""
+    tags = []
+    for tag in _git("tag", "--list", "v*").splitlines():
+        match = STABLE_TAG.fullmatch(tag)
+        if match:
+            tags.append((match.group(1), tag))
+    return sorted(tags, key=lambda item: _version_tuple(item[0]))
+
+
+def latest_release(seed):
+    tags = release_tags()
+    return tags[-1] if tags else (validate_version(seed, stable=True), "")
+
+
+def tag_commit(tag):
+    if not tag:
+        return ""
+    return _git("rev-parse", f"{tag}^{{commit}}")
+
+
+def version_tag_at_commit(sha):
+    if not SHA.fullmatch(sha):
+        return None
+    matches = []
+    for tag in _git("tag", "--points-at", sha).splitlines():
+        match = STABLE_TAG.fullmatch(tag)
+        if match:
+            matches.append((match.group(1), tag))
+    return max(matches, key=lambda item: _version_tuple(item[0])) if matches else None
+
+
+def commits_between(base, head):
+    if not SHA.fullmatch(base) or not SHA.fullmatch(head):
+        raise ValueError("Release history requires full Git commit SHAs")
+    messages = _git("log", "--no-merges", "--format=%B%x00", f"{base}..{head}")
+    return [message.strip() for message in messages.split("\x00") if message.strip()]
+
+
+def bump_level(messages):
+    """Return the highest Conventional Commit bump found in a release range."""
+    level = None
+    ranks = {None: 0, "patch": 1, "minor": 2, "major": 3}
+    for message in messages:
+        subject, _, body = message.partition("\n")
+        match = COMMIT.fullmatch(subject.strip())
+        if "BREAKING CHANGE:" in body or (match and match.group("breaking")):
+            candidate = "major"
+        elif match is None:
+            # Unknown commit titles still get a patch release so legacy or
+            # merge-squash titles cannot silently leave production unchanged.
+            candidate = "patch"
+        else:
+            kind = match.group("type").lower()
+            scope = (match.group("scope") or "").lower()
+            if kind == "feat":
+                candidate = "minor"
+            elif kind in {"fix", "perf", "refactor", "revert"}:
+                candidate = "patch"
+            elif kind in NON_RELEASE_TYPES:
+                candidate = (
+                    "patch"
+                    if kind in {"chore", "build"}
+                    and any(token in scope for token in ("dep", "runtime", "model"))
+                    else None
+                )
+            else:
+                candidate = "patch"
+        if ranks[candidate] > ranks[level]:
+            level = candidate
+    return level
+
+
+def increment_version(version, level):
+    major, minor, patch = _version_tuple(validate_version(version, stable=True))
+    if level == "major":
+        return f"{major + 1}.0.0"
+    if level == "minor":
+        return f"{major}.{minor + 1}.0"
+    if level == "patch":
+        return f"{major}.{minor}.{patch + 1}"
+    raise ValueError("Release bump must be major, minor, or patch")
 
 
 def image_tag(version, event, *, ref, sha, run_id, run_attempt):
@@ -80,6 +186,70 @@ def image_tag(version, event, *, ref, sha, run_id, run_attempt):
     return tag
 
 
+def resolve(version_file, event, *, ref, sha, run_id, run_attempt):
+    seed = read_version(version_file)
+    current_version, latest_tag = latest_release(seed)
+    release_version = ""
+    release_tag = ""
+    baseline_tag = ""
+    baseline_sha = ""
+    should_publish = "true"
+    is_release_commit = "false"
+
+    if ref == "refs/heads/main" and not event.get("pull_request"):
+        tagged = version_tag_at_commit(sha)
+        if tagged:
+            current_version = tagged[0]
+            is_release_commit = "true"
+            should_publish = "false"
+        else:
+            event_before = event.get("before", "")
+            if latest_tag:
+                base_sha = tag_commit(latest_tag)
+            elif event_before and SHA.fullmatch(event_before):
+                base_sha = event_before
+                baseline_sha = event_before
+                baseline_tag = f"v{seed}"
+            else:
+                base_sha = ""
+
+            if base_sha:
+                try:
+                    _git("merge-base", "--is-ancestor", base_sha, sha)
+                except ValueError as error:
+                    raise ValueError(
+                        "Latest release tag or previous main commit is not an ancestor"
+                    ) from error
+                level = bump_level(commits_between(base_sha, sha))
+                if level:
+                    current_version = increment_version(current_version, level)
+                    release_version = current_version
+                    release_tag = f"v{current_version}"
+                else:
+                    should_publish = "false"
+            else:
+                should_publish = "false"
+
+    tag = image_tag(
+        current_version,
+        event,
+        ref=ref,
+        sha=sha,
+        run_id=run_id,
+        run_attempt=run_attempt,
+    )
+    return {
+        "version": current_version,
+        "tag": tag,
+        "release-version": release_version,
+        "release-tag": release_tag,
+        "baseline-tag": baseline_tag,
+        "baseline-sha": baseline_sha,
+        "should-publish": should_publish,
+        "is-release-commit": is_release_commit,
+    }
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("version_file")
@@ -90,18 +260,17 @@ def main():
     parser.add_argument("--run-attempt", required=True)
     arguments = parser.parse_args()
 
-    version = read_version(arguments.version_file)
     event = json.loads(Path(arguments.event_file).read_text(encoding="utf-8"))
-    tag = image_tag(
-        version,
+    result = resolve(
+        arguments.version_file,
         event,
         ref=arguments.ref,
         sha=arguments.sha,
         run_id=arguments.run_id,
         run_attempt=arguments.run_attempt,
     )
-    print(f"version={version}")
-    print(f"tag={tag}")
+    for key, value in result.items():
+        print(f"{key}={value}")
 
 
 if __name__ == "__main__":

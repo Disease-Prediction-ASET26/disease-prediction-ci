@@ -22,7 +22,7 @@ on:
       version-file:
         required: true
         type: string
-        description: Root-relative source of the service's stable X.Y.Z version.
+        description: Root-relative seed version used until the first stable Git tag exists.
     secrets:
       GITOPS_CLIENT_ID:
         required: false
@@ -35,6 +35,18 @@ on:
       image-digest:
         description: Raw SHA-256 digest of the published multi-platform image.
         value: ${{ jobs.publish.outputs.image-digest }}
+      release-tag:
+        description: Immutable Git tag created for a new production release.
+        value: ${{ jobs.resolve.outputs.release-tag }}
+      baseline-tag:
+        description: Initial version tag for the previously deployed production commit.
+        value: ${{ jobs.resolve.outputs.baseline-tag }}
+      baseline-sha:
+        description: Commit for the initial production version tag.
+        value: ${{ jobs.resolve.outputs.baseline-sha }}
+      should-publish:
+        description: Whether this event should publish an image.
+        value: ${{ jobs.resolve.outputs.should-publish }}
 permissions:
   contents: read
   packages: write
@@ -44,6 +56,42 @@ concurrency:
   cancel-in-progress: false
   queue: max
 jobs:
+  resolve:
+    if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+      && github.event.action != 'closed' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
+      release-tag: ${{ steps.version.outputs.release-tag }}
+      baseline-tag: ${{ steps.version.outputs.baseline-tag }}
+      baseline-sha: ${{ steps.version.outputs.baseline-sha }}
+      should-publish: ${{ steps.version.outputs.should-publish }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check out the shared publisher
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ fromJSON(toJSON(job)).workflow_repository }}
+          ref: ${{ fromJSON(toJSON(job)).workflow_sha }}
+          path: shared-ci
+          persist-credentials: false
+      - name: Resolve image and release versions
+        id: version
+        env:
+          VERSION_FILE: ${{ inputs.version-file }}
+        run: |
+          python3 shared-ci/actions/registry/version.py "$VERSION_FILE" \
+            --event-file "$GITHUB_EVENT_PATH" \
+            --ref "$GITHUB_REF" \
+            --sha "$GITHUB_SHA" \
+            --run-id "$GITHUB_RUN_ID" \
+            --run-attempt "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+
   containerize:
     if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
       && github.event.action != 'closed' }}
@@ -57,6 +105,7 @@ jobs:
           runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 55
+    needs: resolve
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
@@ -69,17 +118,6 @@ jobs:
         ref: ${{ fromJSON(toJSON(job)).workflow_sha }}
         path: shared-ci
         persist-credentials: false
-    - name: Resolve image version and tag
-      id: version
-      env:
-        VERSION_FILE: ${{ inputs.version-file }}
-      run: |
-        python3 shared-ci/actions/registry/version.py "$VERSION_FILE" \
-          --event-file "$GITHUB_EVENT_PATH" \
-          --ref "$GITHUB_REF" \
-          --sha "$GITHUB_SHA" \
-          --run-id "$GITHUB_RUN_ID" \
-          --run-attempt "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
     - name: Select image environment
       id: target
       env:
@@ -133,8 +171,7 @@ jobs:
         labels: |
           org.opencontainers.image.source=https://github.com/${{ github.repository }}
           org.opencontainers.image.revision=${{ github.sha }}
-          org.opencontainers.image.version=${{ steps.version.outputs.tag }}
-          ci.run=${{ github.run_id }}-${{ github.run_attempt }}
+          org.opencontainers.image.version=${{ needs.resolve.outputs.tag }}
           ci.pr=${{ github.event.pull_request.number || 0 }}
           org.opencontainers.image.ref.name=${{ github.ref_name }}
         cache-from: type=gha,scope=application-${{ matrix.arch }}
@@ -175,16 +212,18 @@ jobs:
         username: ${{ github.actor }}
         password: ${{ github.token }}
     - uses: ./shared-ci/actions/registry
+      if: ${{ needs.resolve.outputs.should-publish == 'true' }}
       name: Stage the scanned platform image
       with:
         command: stage
       env:
         GH_TOKEN: ${{ github.token }}
         SCANNED_IMAGE_ID: ${{ steps.identity.outputs.id }}
-        IMAGE_VERSION: ${{ steps.version.outputs.version }}
+        IMAGE_VERSION: ${{ needs.resolve.outputs.version }}
         IMAGE_ARCH: ${{ matrix.arch }}
         STAGE_OUTPUT: stage-${{ matrix.arch }}.json
     - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      if: ${{ needs.resolve.outputs.should-publish == 'true' }}
       with:
         name: image-stage-${{ matrix.arch }}
         path: stage-${{ matrix.arch }}.json
@@ -201,13 +240,16 @@ jobs:
   publish:
     name: Publish the scanned multi-platform index
     if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
-      && github.event.action != 'closed' }}
-    needs: containerize
+      && github.event.action != 'closed' && needs.resolve.outputs.should-publish == 'true' }}
+    needs:
+      - resolve
+      - containerize
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     outputs:
       image-reference: ${{ steps.publish.outputs.image-reference }}
       image-digest: ${{ steps.publish.outputs.digest }}
+      release-tag: ${{ needs.resolve.outputs.release-tag }}
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
@@ -219,17 +261,6 @@ jobs:
         ref: ${{ fromJSON(toJSON(job)).workflow_sha }}
         path: shared-ci
         persist-credentials: false
-    - name: Resolve image version and tag
-      id: version
-      env:
-        VERSION_FILE: ${{ inputs.version-file }}
-      run: |
-        python3 shared-ci/actions/registry/version.py "$VERSION_FILE" \
-          --event-file "$GITHUB_EVENT_PATH" \
-          --ref "$GITHUB_REF" \
-          --sha "$GITHUB_SHA" \
-          --run-id "$GITHUB_RUN_ID" \
-          --run-attempt "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
     - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
       with:
         pattern: image-stage-*
@@ -249,7 +280,7 @@ jobs:
       env:
         GH_TOKEN: ${{ github.token }}
         STAGE_DIR: image-stages
-        IMAGE_VERSION: ${{ steps.version.outputs.version }}
+        IMAGE_VERSION: ${{ needs.resolve.outputs.version }}
 
   update-gitops:
     name: open Oracle image update

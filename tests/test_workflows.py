@@ -77,7 +77,8 @@ class WorkflowTests(unittest.TestCase):
         platforms = {item["arch"] for item in job["strategy"]["matrix"]["include"]}
         self.assertEqual(platforms, {"amd64", "arm64"})
         index = workflow("container.yml")["jobs"]["publish"]
-        self.assertEqual(index["needs"], "containerize")
+        self.assertEqual(index["needs"], ["resolve", "containerize"])
+        self.assertIn("should-publish", index["if"])
         self.assertTrue(
             any(
                 step.get("with", {}).get("command") == "index"
@@ -92,15 +93,20 @@ class WorkflowTests(unittest.TestCase):
         self.assertTrue(call["inputs"]["version-file"]["required"])
         self.assertIn("image-reference", call["outputs"])
         self.assertIn("image-digest", call["outputs"])
+        self.assertIn("release-tag", call["outputs"])
+        self.assertIn("baseline-tag", call["outputs"])
+        self.assertIn("should-publish", call["outputs"])
+        resolver = document["jobs"]["resolve"]
+        self.assertEqual(resolver["steps"][0]["with"]["fetch-depth"], 0)
+        self.assertIn("registry/version.py", resolver["steps"][-1]["run"])
         steps = document["jobs"]["containerize"]["steps"]
-        version = next(step for step in steps if step.get("id") == "version")
         build = next(step for step in steps if step.get("name") == "containerize")
-        self.assertIn("registry/version.py", version["run"])
         self.assertIn("org.opencontainers.image.version", build["with"]["labels"])
+        self.assertNotIn("ci.run=", build["with"]["labels"])
         stage = next(
             step for step in steps if step.get("with", {}).get("command") == "stage"
         )
-        self.assertIn("IMAGE_VERSION", stage["env"])
+        self.assertIn("needs.resolve.outputs.version", stage["env"]["IMAGE_VERSION"])
         publisher = document["jobs"]["publish"]
         self.assertIn("image-reference", publisher["outputs"])
         self.assertIn("image-digest", publisher["outputs"])
@@ -113,6 +119,32 @@ class WorkflowTests(unittest.TestCase):
                 for step in updater["steps"]
             )
         )
+        tag_workflow = workflow("release-tag.yml")
+        self.assertEqual(tag_workflow["permissions"]["contents"], "write")
+        self.assertIn("GITHUB_TOKEN", tag_workflow["jobs"]["tag"]["steps"][-1]["env"])
+
+    def test_change_scope_fails_open_on_main_and_limits_develop_checks(self):
+        action = (ROOT / "actions/change-scope/action.yml").read_text()
+        detector = (ROOT / "actions/change-scope/detect.py").read_text()
+        self.assertIn("steps.detect.outputs.containerize", action)
+        self.assertIn('ref == "refs/heads/main"', detector)
+        self.assertIn('"pull_request"', detector)
+        self.assertIn("changed_files", detector)
+
+    def test_release_tag_creation_is_after_container_publishing(self):
+        for repository in ("ai", "be", "fe"):
+            path = (
+                ROOT.parent
+                / f"disease-prediction-{repository}-auto-release"
+                / ".github/workflows/ci.yml"
+            )
+            document = yaml.safe_load(path.read_text())
+            jobs = document["jobs"]
+            self.assertEqual(jobs["release-tag"]["needs"], ["containerize"])
+            self.assertEqual(jobs["ci"]["needs"][-1], "release-tag")
+            self.assertIn(
+                "needs.changes.outputs", jobs["ci"]["steps"][-1]["with"]["enabled"]
+            )
 
     def test_preview_lock_is_separate_from_branch_release_locks(self):
         publisher = workflow("container.yml")["concurrency"]
