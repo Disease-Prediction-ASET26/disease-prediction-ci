@@ -93,7 +93,7 @@ jobs:
         registry: ghcr.io
         username: ${{ github.actor }}
         password: ${{ github.token }}
-    - uses: Disease-Prediction-ASET26/disease-prediction-ci/actions/scanner@972c865878d40e968853ebcc93fbdcba11751b8c # Dependency-Check 13 with policy gate
+    - uses: Disease-Prediction-ASET26/disease-prediction-ci/actions/scanner@2503da055c64ada2a1d34c9a96a3b57532620c2e # Dependency-Check 13 with policy gate
       name: OWASP Dependency-Check
       if: ${{ inputs.ecosystem == 'python' || inputs.ecosystem == 'maven' }}
       with:
