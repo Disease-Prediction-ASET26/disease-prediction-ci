@@ -123,8 +123,10 @@ immutable. If a main change has no release commit, CI runs the full checks but
 does not publish an image or update GitOps.
 
 The shared workflow publishes `X.Y.Z` on `main`,
-`X.Y.Z-dev.<short-sha>.<run>.<attempt>` on `develop`, and
-`X.Y.Z-pr.<number>.<short-sha>.<run>.<attempt>` for internal PR previews.
+`X.Y.Z-dev.g<short-sha>.<run>.<attempt>` on `develop`, and
+`X.Y.Z-pr.<number>.g<short-sha>.<run>.<attempt>` for internal PR previews.
+The `g` prefix keeps numeric Git SHA prefixes valid as strict SemVer
+prerelease identifiers.
 OCI image tags do not support SemVer `+build` metadata. The workflow exposes
 the raw SHA-256 digest and a complete `package:tag@sha256:digest` reference.
 The backend and frontend pipelines use that complete reference for their
@@ -149,8 +151,8 @@ model release workflow, not the normal AI base-image build.
 
 | Build | Private GHCR package | Published tags |
 | ----- | -------------------- | -------------- |
-| Internal PR | `ghcr.io/disease-prediction-aset26/<repo>-pr` | `X.Y.Z-pr.<number>.<short-sha>.<run>.<attempt>` and `pr-<number>` |
-| `develop` | `ghcr.io/disease-prediction-aset26/<repo>-dev` | `X.Y.Z-dev.<short-sha>.<run>.<attempt>` and `develop` |
+| Internal PR | `ghcr.io/disease-prediction-aset26/<repo>-pr` | `X.Y.Z-pr.<number>.g<short-sha>.<run>.<attempt>` and `pr-<number>` |
+| `develop` | `ghcr.io/disease-prediction-aset26/<repo>-dev` | `X.Y.Z-dev.g<short-sha>.<run>.<attempt>` and `develop` |
 | `main` | `ghcr.io/disease-prediction-aset26/<repo>` | Stable `X.Y.Z` and `main` |
 
 The publisher also creates architecture and index candidate tags while it

@@ -156,6 +156,10 @@ def image_tag(version, event, *, ref, sha, run_id, run_attempt):
         raise ValueError("GitHub run attempt must be a positive integer")
 
     pull = event.get("pull_request")
+    # SemVer forbids leading zeroes in numeric prerelease identifiers. A
+    # hexadecimal SHA prefix can be all digits (and may start with 0), so
+    # prefix the revision with a letter to keep the generated tag valid.
+    revision = f"g{sha[:7]}"
     if pull:
         number = str(event.get("number", ""))
         if not NUMBER.fullmatch(number) or number == "0":
@@ -165,9 +169,9 @@ def image_tag(version, event, *, ref, sha, run_id, run_attempt):
             raise ValueError(
                 "Pull request head SHA must contain 40 lowercase hex digits"
             )
-        tag = f"{version}-pr.{number}.{head_sha[:7]}.{run_id}.{run_attempt}"
+        tag = f"{version}-pr.{number}.g{head_sha[:7]}.{run_id}.{run_attempt}"
     elif ref == "refs/heads/develop":
-        tag = f"{version}-dev.{sha[:7]}.{run_id}.{run_attempt}"
+        tag = f"{version}-dev.{revision}.{run_id}.{run_attempt}"
     elif ref == "refs/heads/main":
         tag = version
     else:
