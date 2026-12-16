@@ -67,9 +67,9 @@ class FakeGitHub:
 class PreviewTests(unittest.TestCase):
     def setUp(self):
         self.old = version(10, f"pr-1-{OTHER_SHA}-10-1")
-        self.current_tag = f"0.1.2-pr.1.{SHA[:7]}.11.1"
+        self.current_tag = f"0.1.2-pr.1.g{SHA[:7]}.11.1"
         self.current = version(11, self.current_tag, "pr-1")
-        self.other_pr = version(12, f"0.1.2-pr.2.{SHA[:7]}.12.1", "pr-2")
+        self.other_pr = version(12, f"0.1.2-pr.2.g{SHA[:7]}.12.1", "pr-2")
         self.production = version(13, "main", "sha-" + SHA)
 
     def test_keep_current_preview_and_other_prs(self):
@@ -118,6 +118,14 @@ class PreviewTests(unittest.TestCase):
             version(5, self.current_tag, "main"),
         ]:
             self.assertIsNone(registry.preview_number(item))
+
+    def test_preview_cleanup_parses_prefixed_numeric_sha(self):
+        tag = "0.1.2-pr.1.g0aaaaaa.11.1"
+        self.assertEqual(registry.preview_tag(tag)["sha"], "0aaaaaa")
+        self.assertEqual(
+            registry.preview_number(version(20, tag, "pr-1")),
+            1,
+        )
 
     def test_forks_cannot_delete_previews(self):
         self.assertEqual(
@@ -177,7 +185,7 @@ class PublicationTests(unittest.TestCase):
     def test_resolves_service_specific_versioned_tags(self):
         self.assertEqual(
             registry.target(self.api, self.event)[1],
-            f"0.1.2-pr.1.{SHA[:7]}.50.1",
+            f"0.1.2-pr.1.g{SHA[:7]}.50.1",
         )
         with patch.dict(
             os.environ,
@@ -185,7 +193,7 @@ class PublicationTests(unittest.TestCase):
         ):
             self.assertEqual(
                 registry.target(self.api, {})[1],
-                f"0.1.2-dev.{SHA[:7]}.50.1",
+                f"0.1.2-dev.g{SHA[:7]}.50.1",
             )
         with patch.dict(
             os.environ,
@@ -313,7 +321,7 @@ class ImageVersionTests(unittest.TestCase):
                 run_id="42",
                 run_attempt="2",
             ),
-            f"1.2.3-dev.{SHA[:7]}.42.2",
+            f"1.2.3-dev.g{SHA[:7]}.42.2",
         )
         self.assertEqual(
             image_version.image_tag(
@@ -324,7 +332,32 @@ class ImageVersionTests(unittest.TestCase):
                 run_id="42",
                 run_attempt="2",
             ),
-            f"1.2.3-pr.12.{SHA[:7]}.42.2",
+            f"1.2.3-pr.12.g{SHA[:7]}.42.2",
+        )
+
+    def test_numeric_leading_zero_revision_prefix_remains_strict_semver(self):
+        leading_zero_sha = "0" + "a" * 39
+        self.assertEqual(
+            image_version.image_tag(
+                "1.2.3",
+                {},
+                ref="refs/heads/develop",
+                sha=leading_zero_sha,
+                run_id="42",
+                run_attempt="2",
+            ),
+            "1.2.3-dev.g0aaaaaa.42.2",
+        )
+        self.assertEqual(
+            image_version.image_tag(
+                "1.2.3",
+                {"number": 12, "pull_request": {"head": {"sha": leading_zero_sha}}},
+                ref="refs/pull/12/merge",
+                sha=SHA,
+                run_id="42",
+                run_attempt="2",
+            ),
+            "1.2.3-pr.12.g0aaaaaa.42.2",
         )
 
     def test_rejects_invalid_version_sources_and_context(self):
@@ -448,7 +481,7 @@ class ImageVersionTests(unittest.TestCase):
                     run_attempt="1",
                 )
                 self.assertEqual(develop["version"], "1.3.0")
-                self.assertEqual(develop["tag"], f"1.3.0-dev.{next_head[:7]}.45.1")
+                self.assertEqual(develop["tag"], f"1.3.0-dev.g{next_head[:7]}.45.1")
             finally:
                 os.chdir(previous_cwd)
 
@@ -635,7 +668,7 @@ class MultiPlatformTests(unittest.TestCase):
                     json.dumps(
                         {
                             "architecture": arch,
-                            "tag": f"0.1.2-pr.1.{SHA[:7]}.50.1-{arch}",
+                            "tag": f"0.1.2-pr.1.g{SHA[:7]}.50.1-{arch}",
                             "digest": reference,
                             "scanned_id": "sha256:" + "c" * 64,
                         }

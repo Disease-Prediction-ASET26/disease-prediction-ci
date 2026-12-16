@@ -25,7 +25,7 @@ LEGACY_PR_TAG = re.compile(
 )
 SEMVER_PR_TAG = re.compile(
     rf"^(?P<version>{_VERSION.CORE})-pr\."
-    r"(?P<number>[1-9][0-9]*)\.(?P<sha>[0-9a-f]{7})\."
+    r"(?P<number>[1-9][0-9]*)\.(?:g)?(?P<sha>[0-9a-f]{7})\."
     r"(?P<run>[1-9][0-9]*)\.(?P<attempt>[1-9][0-9]*)"
     r"(?P<suffix>-(?:amd64|arm64)|-index\.[1-9][0-9]*\.[1-9][0-9]*)?$"
 )
