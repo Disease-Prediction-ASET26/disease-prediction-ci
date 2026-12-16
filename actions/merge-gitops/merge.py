@@ -21,7 +21,7 @@ SEMVER = re.compile(
     rf"(?:-{SEMVER_IDENTIFIER}(?:\.{SEMVER_IDENTIFIER})*)?$"
 )
 STABLE_TAG = re.compile(rf"^{CORE}$")
-DEV_TAG = re.compile(rf"^{CORE}-dev\.[0-9a-f]{{7}}\.[1-9][0-9]*\.[1-9][0-9]*$")
+DEV_TAG = re.compile(rf"^{CORE}-dev\.g[0-9a-f]{{7}}\.[1-9][0-9]*\.[1-9][0-9]*$")
 REQUIRED_CHECKS = {"validate", "secret-scan / secret-scan"}
 MERGE_RETRY_LIMIT = 4
 

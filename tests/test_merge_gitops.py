@@ -19,7 +19,7 @@ HEAD = "b" * 40
 SOURCE = "c" * 40
 IMAGE = (
     "ghcr.io/disease-prediction-aset26/disease-prediction-be-dev:"
-    "0.0.1-dev.aaaaaaa.50.1@sha256:" + "d" * 64
+    "0.0.1-dev.gaaaaaaa.50.1@sha256:" + "d" * 64
 )
 PATH = "clusters/oracle/disease-prediction/deployments.yaml"
 ORIGINAL = "kind: Deployment\nmetadata:\n  name: backend\nspec:\n  image: old\n"
@@ -156,10 +156,11 @@ class TargetTests(unittest.TestCase):
 
     def test_requires_a_strict_semver_tag_and_digest(self):
         for reference in (
-            IMAGE.replace("0.0.1-dev.aaaaaaa.50.1", "01.0.1-dev.aaaaaaa.50.1"),
-            IMAGE.replace("0.0.1-dev.aaaaaaa.50.1", "0.0.1-dev.aa.50.1"),
-            IMAGE.replace("0.0.1-dev.aaaaaaa.50.1", "0.0.1+build"),
-            IMAGE.replace("0.0.1-dev.aaaaaaa.50.1", "0.0.1-pr.123.aaaaaaa.50.1"),
+            IMAGE.replace("0.0.1-dev.gaaaaaaa.50.1", "01.0.1-dev.gaaaaaaa.50.1"),
+            IMAGE.replace("0.0.1-dev.gaaaaaaa.50.1", "0.0.1-dev.gaa.50.1"),
+            IMAGE.replace("0.0.1-dev.gaaaaaaa.50.1", "0.0.1-dev.aaaaaaa.50.1"),
+            IMAGE.replace("0.0.1-dev.gaaaaaaa.50.1", "0.0.1+build"),
+            IMAGE.replace("0.0.1-dev.gaaaaaaa.50.1", "0.0.1-pr.123.gaaaaaaa.50.1"),
             IMAGE.split(":", 1)[0] + "@sha256:" + "d" * 64,
             IMAGE.replace("d" * 64, "z" * 64),
         ):
