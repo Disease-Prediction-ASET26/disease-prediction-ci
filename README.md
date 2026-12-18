@@ -20,8 +20,9 @@ Each enabled container architecture is built and scanned on its own native runne
 | Backend | Workflow lint, Gitleaks, Spotless, Maven package and tests, Dependency-Check, container build and Trivy scan |
 | Frontend | Workflow lint, Gitleaks, ESLint, TypeScript/Vite build, Vitest unit and integration tests, npm audit, container build and Trivy scan |
 
-Image builds start alongside application checks. CI waits for every selected
-check to pass before staging or publishing an image. The job log reports time
+Application workflows that select parallel image checks start image builds
+alongside application checks. CI waits for every selected check to pass before
+staging or publishing an image. The job log reports time
 spent waiting for those checks. The resolve job also reports the delay after
 the image workflow becomes eligible; that includes concurrency and runner
 scheduling, so it is not a direct measurement of lock wait alone. Preview
@@ -102,9 +103,10 @@ to reuse the existing snapshot.
 ## Container images
 
 The shared workflow selects a dev or production Dockerfile from the target
-branch. Backend and frontend build Linux ARM64 for Oracle. The AI base image
+branch. Backend and frontend deploy to Linux ARM64 on Oracle. The AI base image
 builds Linux AMD64 for the Proxmox model runtime. The runtime workflow also
-builds AMD64. Each enabled platform is scanned before it is staged. CI verifies
+builds AMD64. Check each application workflow for its selected platforms. Each
+enabled platform is scanned before it is staged. CI verifies
 the staged image digest and publishes an image index only after all selected
 checks pass. The full HIGH and CRITICAL report is retained as a workflow
 artifact. Trivy scans once for the full report and once for the gate: fixed
@@ -112,8 +114,9 @@ HIGH or CRITICAL findings block publication, while unfixed findings remain in
 the report. If a platform build fails, rerun all jobs so all platform images
 come from the same workflow attempt.
 
-To restore another architecture, first verify the target node and base image
-support it. In the application `ci.yml`, change `architectures` to
+For an application using the selectable-platform publisher, verify the target
+node and base image support another architecture before enabling it. In the
+application `ci.yml`, change `architectures` to
 `amd64,arm64`. For AI, also add `arm64` in the platform selection step in
 `publish-model-runtime.yml`. Run both platform builds and verify the image index
 before deploying. The shared publisher accepts either platform or both. Its
