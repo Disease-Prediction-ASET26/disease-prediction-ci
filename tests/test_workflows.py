@@ -74,8 +74,14 @@ class WorkflowTests(unittest.TestCase):
         self.assertLess(steps.index(scan), steps.index(gate))
         self.assertLess(steps.index(gate), steps.index(publish))
         job = workflow("container.yml")["jobs"]["containerize"]
-        platforms = {item["arch"] for item in job["strategy"]["matrix"]["include"]}
-        self.assertEqual(platforms, {"amd64", "arm64"})
+        self.assertIn("needs.resolve.outputs.matrix", job["strategy"]["matrix"])
+        waiter = next(
+            step
+            for step in steps
+            if step.get("name") == "Wait for required application checks"
+        )
+        self.assertLess(steps.index(gate), steps.index(waiter))
+        self.assertLess(steps.index(waiter), steps.index(publish))
         index = workflow("container.yml")["jobs"]["publish"]
         self.assertEqual(index["needs"], ["resolve", "containerize"])
         self.assertIn("should-publish", index["if"])
@@ -97,7 +103,12 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("baseline-tag", call["outputs"])
         self.assertIn("should-publish", call["outputs"])
         resolver = document["jobs"]["resolve"]
-        self.assertEqual(resolver["steps"][0]["with"]["fetch-depth"], 0)
+        checkout = next(
+            step
+            for step in resolver["steps"]
+            if step.get("uses", "").startswith("actions/checkout@")
+        )
+        self.assertEqual(checkout["with"]["fetch-depth"], 0)
         self.assertIn("registry/version.py", resolver["steps"][-1]["run"])
         steps = document["jobs"]["containerize"]["steps"]
         build = next(step for step in steps if step.get("name") == "containerize")

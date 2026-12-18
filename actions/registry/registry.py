@@ -360,7 +360,9 @@ def stage(api, event):
 def verify_index(manifest, images):
     entries = manifest.get("manifests", [])
     if len(entries) != len(images):
-        raise ValueError("Published index does not contain exactly two platform images")
+        raise ValueError(
+            "Published index does not contain the expected platform images"
+        )
     actual = {}
     for entry in entries:
         platform = entry.get("platform", {})
@@ -381,7 +383,14 @@ def index(api, event):
         print("Build was superseded; skip publication")
         return
     images = {}
-    for architecture in ("amd64", "arm64"):
+    architectures = os.environ.get("IMAGE_ARCHITECTURES", "amd64,arm64").split(",")
+    if (
+        not architectures
+        or len(set(architectures)) != len(architectures)
+        or any(arch not in {"amd64", "arm64"} for arch in architectures)
+    ):
+        raise ValueError("Invalid image architectures")
+    for architecture in architectures:
         path = Path(os.environ["STAGE_DIR"]) / f"stage-{architecture}.json"
         info = json.loads(path.read_text(encoding="utf-8"))
         digest = info.get("digest", "")

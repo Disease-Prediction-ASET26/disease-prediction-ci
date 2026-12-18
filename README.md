@@ -12,7 +12,7 @@ behavior and pinned versions.
 
 The pipelines provide these stages: `workflow-lint`, `secret-scan`, `lint`,
 `build`, `unit-test`, `integration-test`, `owasp`, `containerize`, and `scan`.
-Each container architecture is built and scanned on its own native runner.
+Each enabled container architecture is built and scanned on its own native runner.
 
 | Repository | Enabled checks |
 | ---------- | -------------- |
@@ -20,9 +20,16 @@ Each container architecture is built and scanned on its own native runner.
 | Backend | Workflow lint, Gitleaks, Spotless, Maven package and tests, Dependency-Check, container build and Trivy scan |
 | Frontend | Workflow lint, Gitleaks, ESLint, TypeScript/Vite build, Vitest unit and integration tests, npm audit, container build and Trivy scan |
 
+Image builds start alongside application checks. CI waits for every selected
+check to pass before staging or publishing an image. The job log reports time
+spent waiting for those checks. The resolve job also reports the delay after
+the image workflow becomes eligible; that includes concurrency and runner
+scheduling, so it is not a direct measurement of lock wait alone. Preview
+publication remains part of the required `ci` check.
+
 Image builds use `Dockerfile.dev` for `develop` and pull requests targeting
 `develop`. They use `Dockerfile.prod` for `main` and pull requests targeting
-`main`. Builds run only after the configured checks pass.
+`main`. Publication waits for the configured checks.
 
 ## Use the pipelines
 
@@ -95,14 +102,22 @@ to reuse the existing snapshot.
 ## Container images
 
 The shared workflow selects a dev or production Dockerfile from the target
-branch. It builds and scans Linux AMD64 and ARM64 images on native runners.
-Each image must pass Trivy before CI publishes it. CI checks both image digests
-and combines them into one multi-platform image index. The index is published
-only when both architecture jobs pass. The full HIGH and CRITICAL reports are
-retained as workflow artifacts. Publishing fails when a finding has an
-available fix; unfixed findings remain visible in the reports for review.
-If a platform build fails, rerun all jobs so both platform images come from
-the same workflow attempt.
+branch. Backend and frontend build Linux ARM64 for Oracle. The AI base image
+builds Linux AMD64 for the Proxmox model runtime. The runtime workflow also
+builds AMD64. Each enabled platform is scanned before it is staged. CI verifies
+the staged image digest and publishes an image index only after all selected
+checks pass. The full HIGH and CRITICAL report is retained as a workflow
+artifact. Trivy scans once for the full report and once for the gate: fixed
+HIGH or CRITICAL findings block publication, while unfixed findings remain in
+the report. If a platform build fails, rerun all jobs so all platform images
+come from the same workflow attempt.
+
+To restore another architecture, first verify the target node and base image
+support it. In the application `ci.yml`, change `architectures` to
+`amd64,arm64`. For AI, also add `arm64` in the platform selection step in
+`publish-model-runtime.yml`. Run both platform builds and verify the image index
+before deploying. The shared publisher accepts either platform or both. Its
+preview cleanup lock still serializes preview publication and cleanup.
 
 The frontend `package.json`, backend root Maven `pom.xml`, and AI `VERSION` file
 provide the initial stable SemVer seed. After that, CI calculates each
@@ -156,13 +171,13 @@ model release workflow, not the normal AI base-image build.
 | `main` | `ghcr.io/disease-prediction-aset26/<repo>` | Stable `X.Y.Z` and `main` |
 
 The publisher also creates architecture and index candidate tags while it
-assembles the multi-platform image. Do not deploy those temporary tags or the
+assembles the image index. Do not deploy those temporary tags or the
 moving `develop`, `main`, or `pr-<number>` aliases. Deploy the complete
 `package:tag@sha256:digest` reference shown in the job output. Existing
 digest-only GitOps refs migrate to this form at their next normal image update.
 Preview cleanup runs when an internal PR closes and each day at `03:47 UTC`.
 It recognizes both the current SemVer preview format and the legacy preview
-format, and keeps the current index and both platform images together. The
+format, and keeps the current index and its platform images together. The
 preview package needs
 **Admin** access for its application repository to delete image versions.
 The publisher retries a push twice (three attempts total) when GHCR reports

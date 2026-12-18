@@ -2,6 +2,21 @@ name: Containerize and scan
 on:
   workflow_call:
     inputs:
+      architectures:
+        required: false
+        type: string
+        default: amd64,arm64
+        description: Comma-separated image architectures (amd64, arm64, or amd64,arm64).
+      ready-job:
+        required: false
+        type: string
+        default: ''
+        description: Calling job whose completion makes this workflow eligible.
+      required-jobs:
+        required: false
+        type: string
+        default: '[]'
+        description: Calling workflow jobs that must pass before image staging.
       build-artifact:
         required: false
         type: string
@@ -52,6 +67,7 @@ on:
         description: Whether this event should publish an image.
         value: ${{ jobs.resolve.outputs.should-publish }}
 permissions:
+  actions: read
   contents: read
   packages: write
   pull-requests: read
@@ -66,6 +82,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:
+      matrix: ${{ steps.platforms.outputs.matrix }}
       version: ${{ steps.version.outputs.version }}
       tag: ${{ steps.version.outputs.tag }}
       release-tag: ${{ steps.version.outputs.release-tag }}
@@ -73,6 +90,21 @@ jobs:
       baseline-sha: ${{ steps.version.outputs.baseline-sha }}
       should-publish: ${{ steps.version.outputs.should-publish }}
     steps:
+      - name: Validate target architectures
+        id: platforms
+        env:
+          ARCHITECTURES: ${{ inputs.architectures }}
+        run: |
+          python3 - <<'PYMATRIX'
+          import json, os
+          platforms = {"amd64": "ubuntu-24.04", "arm64": "ubuntu-24.04-arm"}
+          selected = os.environ["ARCHITECTURES"].split(",")
+          if not selected or len(set(selected)) != len(selected) or any(x not in platforms for x in selected):
+              raise SystemExit("architectures must contain unique amd64 and/or arm64 values")
+          matrix = {"include": [{"arch": x, "runner": platforms[x]} for x in selected]}
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              print("matrix=" + json.dumps(matrix, separators=(",", ":")), file=output)
+          PYMATRIX
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
@@ -84,6 +116,13 @@ jobs:
           ref: ${{ fromJSON(toJSON(job)).workflow_sha }}
           path: shared-ci
           persist-credentials: false
+      - name: Measure image workflow scheduling delay
+        if: ${{ inputs.ready-job != '' }}
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          READY_JOB: ${{ inputs.ready-job }}
+        run: python3 shared-ci/actions/quality-gate/measure.py
       - name: Resolve image and release versions
         id: version
         env:
@@ -101,12 +140,7 @@ jobs:
       && github.event.action != 'closed' }}
     strategy:
       fail-fast: false
-      matrix:
-        include:
-        - arch: amd64
-          runner: ubuntu-24.04
-        - arch: arm64
-          runner: ubuntu-24.04-arm
+      matrix: ${{ fromJSON(needs.resolve.outputs.matrix) }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 55
     needs: resolve
@@ -229,6 +263,12 @@ jobs:
         ignore-unfixed: true
         exit-code: '1'
         cache: true
+    - name: Wait for required application checks
+      if: ${{ needs.resolve.outputs.should-publish == 'true' }}
+      env:
+        GH_TOKEN: ${{ github.token }}
+        REQUIRED_JOBS: ${{ inputs.required-jobs }}
+      run: python3 shared-ci/actions/quality-gate/wait.py
     - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
       with:
         registry: ghcr.io
@@ -296,13 +336,14 @@ jobs:
         username: ${{ github.actor }}
         password: ${{ github.token }}
     - uses: ./shared-ci/actions/registry
-      name: Publish both scanned architectures
+      name: Publish the scanned architectures
       id: publish
       with:
         command: index
       env:
         GH_TOKEN: ${{ github.token }}
         STAGE_DIR: image-stages
+        IMAGE_ARCHITECTURES: ${{ inputs.architectures }}
         IMAGE_VERSION: ${{ needs.resolve.outputs.version }}
 
   update-gitops:
