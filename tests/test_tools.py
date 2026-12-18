@@ -632,6 +632,15 @@ class MultiPlatformTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             registry.verify_index(swapped, self.digests)
 
+    def test_single_platform_index_requires_the_selected_scanned_digest(self):
+        images = {"arm64": self.digests["arm64"]}
+        manifest = {"manifests": [self.manifest["manifests"][1]]}
+        registry.verify_index(manifest, images)
+        with self.assertRaises(ValueError):
+            registry.verify_index(self.manifest, images)
+        with self.assertRaises(ValueError):
+            registry.verify_index(manifest, {"amd64": self.digests["amd64"]})
+
     def test_stage_rejects_wrong_architecture_before_push(self):
         api = FakeGitHub()
         event = {"number": 1, "pull_request": pull()}
