@@ -15,7 +15,7 @@ concurrency:
 jobs:
   secret-scan:
     if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
-    uses: Disease-Prediction-ASET26/disease-prediction-ci/.github/workflows/secret-scan.yml@3a561468db884b49430c60bbf4fbc6974ffc6d14 # secret-scan
+    uses: Disease-Prediction-ASET26/disease-prediction-ci/.github/workflows/secret-scan.yml@2503da055c64ada2a1d34c9a96a3b57532620c2e # secret-scan
     permissions:
       contents: read
   validate:
