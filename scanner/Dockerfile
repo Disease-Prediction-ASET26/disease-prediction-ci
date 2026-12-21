@@ -1,4 +1,4 @@
-FROM owasp/dependency-check:13.0.0@sha256:0e8f69ad5b00d62000937f4e57189812343f6903d9c83ee712012d51542a020a
+FROM owasp/dependency-check:13.1.0@sha256:7b11ea0e9f693df5f1659ed2cc55efcced4febcf577f019aa0d43ccd89204a85
 
 LABEL org.opencontainers.image.source="https://github.com/Disease-Prediction-ASET26/disease-prediction-ci"
 # Keep the immutable seed separate from each scan's writable data.
